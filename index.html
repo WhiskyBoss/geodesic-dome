@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>測地線圓頂計算器 Geodesic Dome</title>
+<style>
+:root{--bg:#0e1622;--panel:#16233a;--panel2:#1c2d4a;--ink:#e8eef7;--mut:#9db2cc;--acc:#ffb454;--acc2:#4fc3f7;--line:#2a3f61}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:1.6rem}
+h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);margin:6px 0 0;font-size:.92rem}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:340px 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc2)}
+label{display:block;font-size:.88rem;color:var(--mut);margin:10px 0 4px}
+select,input[type=number]{width:100%;padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font-size:1rem}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:1;min-width:52px;padding:8px 4px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--mut);font-size:.95rem;cursor:pointer}
+.seg button.on{background:var(--acc);color:#23160a;border-color:var(--acc);font-weight:700}
+canvas#view{width:100%;height:auto;display:block;background:radial-gradient(circle at 50% 42%,#1d3050,#0b1320 75%);border-radius:12px;touch-action:none;cursor:grab}
+.hint{color:var(--mut);font-size:.82rem;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+.dot{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:9px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:9px 11px}
+.stat .v{font-size:1.22rem;font-weight:700;color:var(--acc)}
+.stat .k{font-size:.78rem;color:var(--mut)}
+.btn{padding:9px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);cursor:pointer;font-size:.95rem}
+.btn.primary{background:var(--acc);color:#23160a;border-color:var(--acc);font-weight:700}
+textarea{width:100%;min-height:130px;margin-top:10px;border-radius:9px;border:1px solid var(--line);background:#0b1320;color:var(--ink);padding:10px;font-family:ui-monospace,Menlo,monospace;font-size:.82rem}
+.note{color:var(--mut);font-size:.86rem}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:.82rem}
+</style>
+</head>
+<body>
+<header>
+<h1>測地線圓頂計算器 <span class="en">Geodesic Dome Calculator</span></h1>
+<p class="sub">二十面體細分投影法（icosahedral subdivision）即時生成圓頂骨架：選頻率與截斷比例，算出每種支柱（strut）的弦長係數、數量與裁切清單。所有幾何皆由程式即時計算，非查表。</p>
+</header>
+<main>
+<section class="card">
+<h2>⚙️ 參數</h2>
+<label>頻率 Frequency（每邊細分數）</label>
+<div class="seg" id="freqSeg"></div>
+<label>截斷比例 Truncation（佔完整球體）</label>
+<div class="seg" id="truncSeg"></div>
+<label>尺寸輸入方式</label>
+<div class="seg" id="sizeModeSeg">
+<button type="button" data-mode="diameter" class="on">直徑</button>
+<button type="button" data-mode="radius">半徑</button>
+</div>
+<label id="sizeLabel">直徑（公尺）</label>
+<input type="number" id="sizeInput" value="6" min="0.1" step="0.1">
+<label>接頭扣除量（每端，公釐 mm；裁切長 = 弦長 − 2×扣除）</label>
+<input type="number" id="hubInput" value="0" min="0" step="1">
+<label>顯示</label>
+<div class="row">
+<button type="button" class="btn" id="btnSpin">⏸ 停止旋轉</button>
+<button type="button" class="btn" id="btnFaces">🎨 面著色：開</button>
+</div>
+<p class="note">方向採「頂點朝上」（5 重對稱軸垂直）。偶數頻率（2V/4V/6V）的半球截斷底座恰好落在赤道平面；奇數頻率與 3/8、5/8 截斷的底座節點高低不齊（鋸齒底），實際高度與底座落差會如實顯示，施工時需以底座環梁或墊高處理。</p>
+</section>
+
+<section class="card">
+<h2>🧭 3D 骨架預覽（拖曳旋轉）</h2>
+<canvas id="view" width="720" height="560"></canvas>
+<div class="hint">支柱顏色對應下方表格的種類；拖曳可旋轉視角，雙指／滾輪縮放。</div>
+</section>
+
+<section class="card wide">
+<h2>📐 結構統計</h2>
+<div class="stats" id="stats"></div>
+<p class="note" id="baseNote"></p>
+</section>
+
+<section class="card wide">
+<h2>🪵 支柱裁切表 Strut Cutting List</h2>
+<table>
+<thead><tr><th>種類</th><th>弦長係數<br>(× 半徑)</th><th>中心距長度</th><th>裁切長度</th><th>數量</th><th>總長</th></tr></thead>
+<tbody id="strutBody"></tbody>
+</table>
+<p class="note">弦長係數（chord factor）乘以球體半徑即得節點中心距。裁切長已扣除兩端接頭量（若有設定）。</p>
+<div class="row" style="max-width:520px">
+<button type="button" class="btn primary" id="btnCsv">⬇ 下載 CSV</button>
+<button type="button" class="btn" id="btnCopy">📋 複製文字清單</button>
+</div>
+<textarea id="exportText" readonly aria-label="裁切清單文字"></textarea>
+</section>
+
+<section class="card wide">
+<h2>📖 原理與驗證</h2>
+<p class="note">作法：取正二十面體 12 個頂點、20 個面，每面依頻率 f 細分為 f² 個小三角形，再把所有節點投影到球面上（alternate 分割法）。完整球體恆有 面數 F = 20f²、節點 V = 10f² + 2、支柱 E = 30f²，並滿足歐拉公式 V − E + F = 2；截斷後的開放圓頂為拓樸圓盤，V − E + F = 1。本頁以同一套生成程式計算，未引用任何外部資料表。已知對照值：1V 弦長係數 ≈ 1.05146；2V 半球 65 支柱、26 節點；3V 5/8 圓頂 165 支柱。</p>
+<p class="note">地板面積以底座邊界節點的平均水平半徑估算（圓面積近似）；體積以多面體散度定理對實際三角面（加底座封口扇形面）精確積分；表面積為三角面面積總和（平板面近似，略小於球面）。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明 Disclaimer：</strong>本網站為非營利教育用途，計算結果僅供學習與初步規劃參考，不構成結構工程設計。實際建造前請諮詢合格結構技師，並考量材料強度、接頭形式、風雪載重與當地法規；作者不對依本頁數據施工所生之損害負責。</p>
+</footer>
+
+<script>
+"use strict";
+/* ---------- pure geometry core ---------- */
+var PHI=(1+Math.sqrt(5))/2;
+function norm3(v){var l=Math.hypot(v[0],v[1],v[2]);return [v[0]/l,v[1]/l,v[2]/l];}
+function icosahedron(){
+  var t=PHI;
+  var verts=[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],
+             [t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(norm3);
+  var faces=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],
+             [10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],
+             [2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  /* rotate vertex 5 onto +Y (vertex-up orientation) */
+  var v=verts[5], ax=[-v[2],0,v[0]], al=Math.hypot(ax[0],ax[1],ax[2]);
+  ax=[ax[0]/al,ax[1]/al,ax[2]/al];
+  var ang=Math.acos(Math.max(-1,Math.min(1,v[1]))), c=Math.cos(ang), s=Math.sin(ang), C=1-c;
+  var x=ax[0],y=ax[1],z=ax[2];
+  var M=[[c+x*x*C,x*y*C-z*s,x*z*C+y*s],[y*x*C+z*s,c+y*y*C,y*z*C-x*s],[z*x*C-y*s,z*y*C+x*s,c+z*z*C]];
+  verts=verts.map(function(p){return M.map(function(r){return r[0]*p[0]+r[1]*p[1]+r[2]*p[2];});});
+  return {vertices:verts,faces:faces};
+}
+/* Subdivide each icosa face f x f and project to unit sphere. */
+function buildSphere(freq){
+  var ico=icosahedron(), map=new Map(), V=[], F=[];
+  function add(p){
+    var q=norm3(p), k=q[0].toFixed(6)+","+q[1].toFixed(6)+","+q[2].toFixed(6);
+    if(map.has(k))return map.get(k);
+    map.set(k,V.length); V.push(q); return V.length-1;
+  }
+  ico.faces.forEach(function(fc){
+    var A=ico.vertices[fc[0]],B=ico.vertices[fc[1]],Cc=ico.vertices[fc[2]],grid=[],i,j;
+    for(i=0;i<=freq;i++){grid.push([]);
+      for(j=0;j<=freq-i;j++){
+        var a=1-(i+j)/freq,b=i/freq,c=j/freq;
+        grid[i].push(add([A[0]*a+B[0]*b+Cc[0]*c,A[1]*a+B[1]*b+Cc[1]*c,A[2]*a+B[2]*b+Cc[2]*c]));
+      }}
+    for(i=0;i<freq;i++)for(j=0;j<freq-i;j++){
+      F.push([grid[i][j],grid[i+1][j],grid[i][j+1]]);
+      if(j<freq-i-1)F.push([grid[i+1][j],grid[i+1][j+1],grid[i][j+1]]);
+    }
+  });
+  return {vertices:V,faces:F};
+}
+function edgesOf(faces){
+  var m=new Map();
+  faces.forEach(function(fc){
+    for(var e=0;e<3;e++){
+      var a=fc[e],b=fc[(e+1)%3],lo=Math.min(a,b),hi=Math.max(a,b),k=lo+"-"+hi;
+      if(!m.has(k))m.set(k,{a:lo,b:hi,count:0});
+      m.get(k).count++;
+    }
+  });
+  return Array.from(m.values());
+}
+/* Keep faces whose vertices all lie at y >= cut (unit sphere). frac=1 => full sphere. */
+function truncate(mesh,frac){
+  if(frac>=1)return {vertices:mesh.vertices,faces:mesh.faces.slice(),cut:-1};
+  var cut=1-2*frac;
+  var faces=mesh.faces.filter(function(fc){
+    return fc.every(function(i){return mesh.vertices[i][1]>=cut-1e-9;});
+  });
+  return {vertices:mesh.vertices,faces:faces,cut:cut};
+}
+function dist(a,b){return Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);}
+function triArea(a,b,c){
+  var u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+  return 0.5*Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]);
+}
+function signedVolume(verts,faces){
+  var vol=0;
+  faces.forEach(function(fc){
+    var a=verts[fc[0]],b=verts[fc[1]],c=verts[fc[2]];
+    vol+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+  });
+  return vol;
+}
+/* Full analysis on unit sphere; scale by radius afterwards. */
+function analyze(mesh){
+  var edges=edgesOf(mesh.faces);
+  var used=new Set();
+  mesh.faces.forEach(function(fc){fc.forEach(function(i){used.add(i);});});
+  var boundary=edges.filter(function(e){return e.count===1;});
+  var bVerts=new Set();
+  boundary.forEach(function(e){bVerts.add(e.a);bVerts.add(e.b);});
+  /* group struts by chord length */
+  var groups=new Map();
+  edges.forEach(function(e){
+    var d=dist(mesh.vertices[e.a],mesh.vertices[e.b]),k=d.toFixed(5);
+    if(!groups.has(k))groups.set(k,{chord:d,count:0});
+    groups.get(k).count++;
+    e.chord=d; e.key=k;
+  });
+  var strutTypes=Array.from(groups.values()).sort(function(p,q){return p.chord-q.chord;});
+  strutTypes.forEach(function(s,i){s.label=String.fromCharCode(65+i);s.key=s.chord.toFixed(5);});
+  var typeIndex={}; strutTypes.forEach(function(s,i){typeIndex[s.key]=i;});
+  edges.forEach(function(e){e.type=typeIndex[e.key];});
+  /* surface area + volume (add base cap fan for open domes) */
+  var area=0;
+  mesh.faces.forEach(function(fc){area+=triArea(mesh.vertices[fc[0]],mesh.vertices[fc[1]],mesh.vertices[fc[2]]);});
+  var volFaces=mesh.faces.slice();
+  var baseY=null,baseR=null,baseSpread=0,height=null;
+  var ys=Array.from(used).map(function(i){return mesh.vertices[i][1];});
+  var minY=Math.min.apply(null,ys),maxY=Math.max.apply(null,ys);
+  height=maxY-minY;
+  if(boundary.length){
+    var bys=Array.from(bVerts).map(function(i){return mesh.vertices[i][1];});
+    baseY=bys.reduce(function(s,v){return s+v;},0)/bys.length;
+    baseSpread=Math.max.apply(null,bys)-Math.min.apply(null,bys);
+    baseR=Array.from(bVerts).reduce(function(s,i){
+      var p=mesh.vertices[i];return s+Math.hypot(p[0],p[2]);
+    },0)/bVerts.size;
+    var centroidIdx=mesh.vertices.length;
+    var verts2=mesh.vertices.concat([[0,baseY,0]]);
+    boundary.forEach(function(e){volFaces.push([e.b,e.a,centroidIdx]);});
+    var volume=Math.abs(signedVolume(verts2,volFaces));
+  }else{
+    volume=Math.abs(signedVolume(mesh.vertices,volFaces));
+  }
+  return {
+    vertexCount:used.size, edgeCount:edges.length, faceCount:mesh.faces.length,
+    euler:used.size-edges.length+mesh.faces.length,
+    edges:edges, boundaryCount:boundary.length, boundaryVertices:bVerts.size,
+    strutTypes:strutTypes, surfaceArea:area, volume:volume,
+    height:height, minY:minY, maxY:maxY, baseY:baseY, baseRadius:baseR, baseSpread:baseSpread,
+    floorArea:(baseR===null?Math.PI:Math.PI*baseR*baseR),
+    totalStrutLength:strutTypes.reduce(function(s,t){return s+t.chord*t.count;},0)
+  };
+}
+function generateDome(freq,frac){
+  var mesh=truncate(buildSphere(freq),frac);
+  var stats=analyze(mesh);
+  return {freq:freq,frac:frac,mesh:mesh,stats:stats};
+}
+function cuttingList(dome,radius,hubMm){
+  var hub=(hubMm||0)/1000;
+  return dome.stats.strutTypes.map(function(s){
+    var center=s.chord*radius, cutLen=Math.max(0,center-2*hub);
+    return {label:s.label,chordFactor:s.chord,count:s.count,
+            centerLength:center,cutLength:cutLen,totalLength:cutLen*s.count};
+  });
+}
+function toCSV(dome,radius,hubMm){
+  var lines=["type,chord_factor,center_length_m,cut_length_m,count,total_cut_length_m"];
+  cuttingList(dome,radius,hubMm).forEach(function(r){
+    lines.push([r.label,r.chordFactor.toFixed(6),r.centerLength.toFixed(4),
+                r.cutLength.toFixed(4),r.count,r.totalLength.toFixed(4)].join(","));
+  });
+  return lines.join("\n");
+}
+function toText(dome,radius,hubMm){
+  var s=dome.stats,head="測地線圓頂裁切清單 "+dome.freq+"V / 截斷 "+
+    (dome.frac>=1?"完整球體":dome.frac.toFixed(3))+" / 半徑 "+radius.toFixed(3)+" m\n"+
+    "支柱總數 "+s.edgeCount+"，節點 "+s.vertexCount+"，面 "+s.faceCount+"\n";
+  var rows=cuttingList(dome,radius,hubMm).map(function(r){
+    return r.label+" 型：弦長係數 "+r.chordFactor.toFixed(5)+"，中心距 "+
+      r.centerLength.toFixed(4)+" m，裁切長 "+r.cutLength.toFixed(4)+" m × "+r.count+" 支";
+  });
+  return head+rows.join("\n");
+}
+
+/* ---------- UI ---------- */
+var COLORS=["#ffb454","#4fc3f7","#81c784","#f06292","#ba68c8","#ffd54f","#4db6ac","#e57373","#90a4ae","#aed581","#64b5f6","#fff176"];
+var state={freq:3,frac:0.625,sizeMode:"diameter",size:6,hubMm:0,
+           rotX:0.42,rotY:0.6,zoom:1,spin:true,faces:true,dome:null,radius:3};
+function $(id){return document.getElementById(id);}
+function fmt(n,d){return n.toLocaleString("zh-Hant",{minimumFractionDigits:d,maximumFractionDigits:d});}
+function seg(el,items,cur,onPick){
+  el.innerHTML="";
+  items.forEach(function(it){
+    var b=document.createElement("button");b.type="button";b.textContent=it.label;
+    if(it.value===cur)b.className="on";
+    b.addEventListener("click",function(){onPick(it.value);});
+    el.appendChild(b);
+  });
+}
+function rebuild(){
+  state.radius=state.sizeMode==="diameter"?state.size/2:state.size;
+  state.dome=generateDome(state.freq,state.frac);
+  seg($("freqSeg"),[1,2,3,4,5,6].map(function(f){return {label:f+"V",value:f};}),state.freq,
+      function(v){state.freq=v;rebuild();});
+  seg($("truncSeg"),[{label:"3/8",value:0.375},{label:"1/2 半球",value:0.5},
+                     {label:"5/8",value:0.625},{label:"完整球",value:1}],state.frac,
+      function(v){state.frac=v;rebuild();});
+  Array.prototype.forEach.call($("sizeModeSeg").children,function(b){
+    b.className=b.getAttribute("data-mode")===state.sizeMode?"on":"";
+  });
+  $("sizeLabel").textContent=(state.sizeMode==="diameter"?"直徑":"半徑")+"（公尺）";
+  renderStats();renderTable();draw();
+  $("exportText").value=toText(state.dome,state.radius,state.hubMm);
+}
+function renderStats(){
+  var s=state.dome.stats,R=state.radius;
+  var items=[
+    ["節點 / 接頭",s.vertexCount,"個"],["支柱總數",s.edgeCount,"支"],
+    ["三角面",s.faceCount,"面"],["支柱種類",s.strutTypes.length,"種"],
+    ["實際高度",fmt(s.height*R,3),"m"],
+    ["底座直徑（約）",s.baseRadius===null?fmt(2*R,3):fmt(2*s.baseRadius*R,3),"m"],
+    ["地板面積（約）",fmt(s.floorArea*R*R,2),"m²"],
+    ["表面積（平板面）",fmt(s.surfaceArea*R*R,2),"m²"],
+    ["內部體積",fmt(s.volume*R*R*R,2),"m³"],
+    ["支柱總長",fmt(s.totalStrutLength*R,2),"m"]
+  ];
+  $("stats").innerHTML=items.map(function(it){
+    return '<div class="stat"><div class="v">'+it[1]+' <small>'+it[2]+'</small></div><div class="k">'+it[0]+"</div></div>";
+  }).join("");
+  if(state.frac>=1){
+    $("baseNote").textContent="完整球體：V − E + F = "+s.euler+"（歐拉公式驗證）。地板面積以赤道截面 πR² 計。";
+  }else{
+    $("baseNote").textContent="底座邊界節點 "+s.boundaryVertices+" 個，底座高低落差 "+
+      fmt(s.baseSpread*R*1000,1)+" mm"+
+      (s.baseSpread<1e-6?"（底座完全水平）。":"（鋸齒底，施工需環梁或墊高找平）。")+
+      " 開放圓頂 V − E + F = "+s.euler+"。";
+  }
+}
+function renderTable(){
+  var rows=cuttingList(state.dome,state.radius,state.hubMm);
+  $("strutBody").innerHTML=rows.map(function(r,i){
+    return "<tr><td><span class='dot' style='background:"+COLORS[i%COLORS.length]+"'></span>"+r.label+
+      " 型</td><td>"+r.chordFactor.toFixed(5)+"</td><td>"+fmt(r.centerLength,4)+" m</td><td>"+
+      fmt(r.cutLength,4)+" m</td><td>"+r.count+"</td><td>"+fmt(r.totalLength,2)+" m</td></tr>";
+  }).join("");
+}
+function draw(){
+  var cv=$("view"); if(!cv)return;
+  var ctx=cv.getContext&&cv.getContext("2d"); if(!ctx)return;
+  var W=cv.width,H=cv.height,dome=state.dome; if(!dome)return;
+  ctx.clearRect(0,0,W,H);
+  var cx=W/2,cy=H/2,scale=Math.min(W,H)*0.42*state.zoom;
+  var cyv=Math.cos(state.rotY),syv=Math.sin(state.rotY),cxv=Math.cos(state.rotX),sxv=Math.sin(state.rotX);
+  var yOff=(dome.stats.maxY+dome.stats.minY)/2;
+  function proj(p){
+    var x=p[0],y=p[1]-yOff,z=p[2];
+    var x1=x*cyv+z*syv, z1=-x*syv+z*cyv;
+    var y2=y*cxv-z1*sxv, z2=y*sxv+z1*cxv;
+    return [cx+x1*scale,cy-y2*scale,z2];
+  }
+  var P=dome.mesh.vertices.map(proj);
+  if(state.faces){
+    var order=dome.mesh.faces.map(function(fc,i){
+      return {fc:fc,z:(P[fc[0]][2]+P[fc[1]][2]+P[fc[2]][2])/3};
+    }).sort(function(a,b){return a.z-b.z;});
+    order.forEach(function(o){
+      var shade=0.16+0.30*Math.max(0,Math.min(1,(o.z+1)/2));
+      ctx.beginPath();
+      o.fc.forEach(function(idx,j){var p=P[idx];if(j===0)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1]);});
+      ctx.closePath();
+      ctx.fillStyle="rgba(79,195,247,"+shade.toFixed(3)+")";ctx.fill();
+    });
+  }
+  ctx.lineWidth=Math.max(1,2.2-state.freq*0.22);
+  dome.stats.edges.slice().sort(function(a,b){
+    return (P[a.a][2]+P[a.b][2])-(P[b.a][2]+P[b.b][2]);
+  }).forEach(function(e){
+    var back=(P[e.a][2]+P[e.b][2])/2<0;
+    ctx.strokeStyle=COLORS[e.type%COLORS.length];
+    ctx.globalAlpha=back?0.28:0.95;
+    ctx.beginPath();ctx.moveTo(P[e.a][0],P[e.a][1]);ctx.lineTo(P[e.b][0],P[e.b][1]);ctx.stroke();
+  });
+  ctx.globalAlpha=1;
+  /* ground ellipse at base */
+  if(dome.stats.baseY!==null){
+    var gy=cy-(dome.stats.baseY-yOff)*cxv*scale;
+    ctx.strokeStyle="rgba(157,178,204,.55)";ctx.setLineDash([5,5]);ctx.lineWidth=1;
+    ctx.beginPath();
+    ctx.ellipse(cx,gy,dome.stats.baseRadius*scale,Math.abs(dome.stats.baseRadius*sxv*scale),0,0,Math.PI*2);
+    ctx.stroke();ctx.setLineDash([]);
+  }
+}
+function init(){
+  Array.prototype.forEach.call($("sizeModeSeg").children,function(b){
+    b.addEventListener("click",function(){
+      var mode=b.getAttribute("data-mode");
+      if(mode!==state.sizeMode){state.size=mode==="diameter"?state.size*2:state.size/2;
+        $("sizeInput").value=state.size;}
+      state.sizeMode=mode;rebuild();
+    });
+  });
+  $("sizeInput").addEventListener("input",function(){
+    var v=parseFloat(this.value);if(v>0){state.size=v;rebuild();}
+  });
+  $("hubInput").addEventListener("input",function(){
+    var v=parseFloat(this.value);state.hubMm=isNaN(v)?0:Math.max(0,v);rebuild();
+  });
+  $("btnSpin").addEventListener("click",function(){
+    state.spin=!state.spin;this.textContent=state.spin?"⏸ 停止旋轉":"▶ 自動旋轉";
+  });
+  $("btnFaces").addEventListener("click",function(){
+    state.faces=!state.faces;this.textContent="🎨 面著色："+(state.faces?"開":"關");draw();
+  });
+  $("btnCsv").addEventListener("click",function(){
+    var csv=toCSV(state.dome,state.radius,state.hubMm);
+    $("exportText").value=csv;
+    try{
+      var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+      var a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);
+      a.download="geodesic-dome-"+state.freq+"V-cutting-list.csv";
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(function(){URL.revokeObjectURL(a.href);},500);
+    }catch(err){/* jsdom / old browsers: CSV remains in textarea */}
+  });
+  $("btnCopy").addEventListener("click",function(){
+    $("exportText").value=toText(state.dome,state.radius,state.hubMm);
+    $("exportText").select();
+    if(navigator.clipboard&&navigator.clipboard.writeText)
+      navigator.clipboard.writeText($("exportText").value).catch(function(){});
+  });
+  var cv=$("view"),drag=null,pinch=0;
+  cv.addEventListener("pointerdown",function(e){drag={x:e.clientX,y:e.clientY};cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);});
+  cv.addEventListener("pointermove",function(e){
+    if(!drag)return;
+    state.rotY+=(e.clientX-drag.x)*0.008;
+    state.rotX=Math.max(-1.4,Math.min(1.4,state.rotX+(e.clientY-drag.y)*0.008));
+    drag={x:e.clientX,y:e.clientY};draw();
+  });
+  cv.addEventListener("pointerup",function(){drag=null;});
+  cv.addEventListener("wheel",function(e){
+    e.preventDefault();
+    state.zoom=Math.max(0.5,Math.min(2.4,state.zoom*(e.deltaY<0?1.08:0.93)));draw();
+  },{passive:false});
+  cv.addEventListener("touchmove",function(e){
+    if(e.touches.length===2){
+      var d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,
+                       e.touches[0].clientY-e.touches[1].clientY);
+      if(pinch>0)state.zoom=Math.max(0.5,Math.min(2.4,state.zoom*d/pinch));
+      pinch=d;draw();e.preventDefault();
+    }
+  },{passive:false});
+  cv.addEventListener("touchend",function(){pinch=0;});
+  rebuild();
+  (function loop(){
+    if(state.spin&&!drag){state.rotY+=0.004;draw();}
+    if(typeof requestAnimationFrame==="function")requestAnimationFrame(loop);
+  })();
+}
+init(); /* script sits after the DOM it wires up */
+
+window.__app={icosahedron:icosahedron,buildSphere:buildSphere,truncate:truncate,
+  analyze:analyze,generateDome:generateDome,cuttingList:cuttingList,
+  toCSV:toCSV,toText:toText,edgesOf:edgesOf,state:state};
+</script>
+</body>
+</html>
